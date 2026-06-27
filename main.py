@@ -1,4 +1,4 @@
-import sys, platform, sqlite3, hashlib
+import sys, platform, sqlite3, hashlib, datetime
 from pathlib import Path
 import pandas as pd
 
@@ -44,13 +44,10 @@ class Worker:
 		self.config = Config(config_path)
 		self.config.gen()
 		
+		#Try Connecting to the db
 		self._init_db()
 
-		results = self._import_transactions()
-		print(results)
-
 		print("[+] Setup Complete")
-
 
 	# ==== DATABASE ====
 	def _init_db(self):
@@ -61,6 +58,33 @@ class Worker:
 		#Connect to database. If it does not exist, it creates one:
 		conn = sqlite3.connect(self.db)
 		cursor = conn.cursor() #define cursor
+
+		#Enable FOREGIN KEYS
+		cursor.execute("PRAGMA foreign_keys = ON;")
+
+
+
+		#Create Merchants Table:
+		#	id - index
+		#	name - human-readable text/display name
+		create_merchants_table_query = """
+		CREATE TABLE IF NOT EXISTS merchants (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT UNIQUE NOT NULL
+			)
+		"""
+
+		#Merchant Rules, used to define different patterns for a specific merchant
+		create_merchant_rules_table_query="""
+		CREATE TABLE IF NOT EXISTS merchant_rules (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			merchant_id INTEGER NOT NULL,
+			pattern TEXT NOT NULL,
+			FOREIGN KEY (merchant_id)
+				REFERENCES merchants(id)
+				ON DELETE CASCADE
+			)
+		"""
 
 		#If transactions table does not exist, create it:
 		cursor.execute("""
@@ -73,9 +97,18 @@ class Worker:
 		    description1 TEXT,
 		    description2 TEXT,
 		    amount_cad REAL,
-		    amount_usd REAL
+		    amount_usd REAL,
+			merchant_id INTEGER,
+			FOREIGN KEY (merchant_id)
+				REFERENCES merchants(id)
+				ON DELETE SET NULL
 		)
 		""")
+
+		cursor.execute(create_merchants_table_query) #create the merchant table
+		cursor.execute(create_merchant_rules_table_query) #create the merchant_rules table
+
+		#TODO: Create Categories Table
 
 		conn.commit() #Commit Changes to db
 		conn.close() #Close database
@@ -87,11 +120,177 @@ class Worker:
 		cursor.execute("SELECT * FROM transactions")
 		rows = cursor.fetchall()
 
+		print("============= Data ===============")
 		for row in rows:
 			print(row)
 
+		conn.close()	
 
-	def _import_transactions(self):
+
+#============ Merchants =======================
+
+# === Merchants ===
+	def add_merchant(self, name:str):
+
+		conn = sqlite3.connect(self.db)
+		cursor = conn.cursor()
+
+		#add new merchant (if new)
+		cursor.execute("""
+		INSERT OR IGNORE INTO merchants (name)
+		VALUES (?)
+		""", (name,))
+		conn.commit()
+
+		#Get id of the merchant
+		cursor.execute("""
+		SELECT id FROM merchants WHERE name = ?
+		""", (name,))
+		merchant_id = cursor.fetchone()[0]
+		conn.close()
+
+		return merchant_id
+	
+	def edit_merchant(self, merchant_id: int, new_name: str):
+		conn = sqlite3.connect(self.db)
+		cursor = conn.cursor()
+
+		cursor.execute("""
+		UPDATE merchants
+		SET name = ?
+		WHERE id = ?
+		""", (new_name, merchant_id,))
+
+		conn.commit()
+		conn.close()
+
+	def delete_merchant(self, merchant_id: int):
+		conn = sqlite3.connect(self.db)
+		cursor = conn.cursor()
+		cursor.execute("PRAGMA foreign_keys = ON;")
+
+		cursor.execute("""
+		DELETE FROM merchants
+		WHERE id = ?
+		""", (merchant_id,))
+
+		conn.commit()
+		conn.close()
+# === Merchant Rules ===
+#TODO:
+	def add_merchant_rule(self, merchant_id, pattern):
+		conn = sqlite3.connect(self.db)
+		cursor = conn.cursor()
+
+		cursor.execute("""
+		INSERT into merchant_rules (
+			merchant_id,
+			pattern) Values (?,?)
+		""", (merchant_id, pattern,) )
+		
+		conn.commit()
+		conn.close()
+
+	def edit_merchant_rule(self, id, new_merchant_id, new_pattern):
+		conn = sqlite3.connect(self.db)
+		cursor = conn.cursor()
+		cursor.execute("PRAGMA foreign_keys = ON;")
+
+		cursor.execute("""
+		DELETE FROM merchant_rules
+		WHERE id = ?
+		""", (id,))
+
+		conn.commit()
+		conn.close()
+
+	def delete_merchant_rule(self, id):
+		conn = sqlite3.connect(self.db)
+		cursor = conn.cursor()
+		cursor.execute("PRAGMA foreign_keys = ON;")
+
+		cursor.execute("""
+		DELETE FROM merchant_rules
+		WHERE id = ?
+		""", (id,))
+
+		conn.commit()
+		conn.close()
+
+#==============================================
+
+	#Get transactions with filters
+	def get_transactions(self,
+		account_type: str | None = None,
+		transaction_type: str | None = None,
+		start_date: str | None = None,
+		end_date: str | None = None,
+		text: str | None = None,
+		merchant: str | None = None,
+		category: str | None = None
+		):
+
+		#Query order has to be in order SELECT, WHERE, ORDER
+		#WHERE account_type = 'Savings' or account_type = 'Visa'
+		#AND description1 LIKE '%PAYROLL%'
+
+		query = ["SELECT account_type, transaction_date, description1, description2, amount_cad, amount_usd FROM transactions\n"]
+	
+		params = [] #WHERE Parameters
+
+		#Add others:
+		if account_type:
+			params.append(f"account_type = '{account_type}'\n")
+		
+		#TODO: fix this/make useful
+		if transaction_type:
+			if transaction_type.lower() == 'debit':
+				type = '<'
+			elif transaction_type.lower() == 'credit':
+				type = '>'
+			else:
+				print("[-] ERROR: unknown transaction type")
+				sys.exit(1)
+			
+			params.append(f"amount_cad {type} 0\n")
+
+		#Time range
+		if start_date:
+			params.append(f"transaction_date >= '{start_date}'\n")
+		if end_date:
+			params.append(f"transaction_date <= '{end_date}'\n")
+
+		if text:
+			params.append(f"(description1 LIKE '%{text}%' OR description2 LIKE '%{text}%')\n")
+
+		#Build WHERE
+		for idx, param in enumerate(params):
+			#Handle Where vs AND
+			if idx == 0:
+				query.append("WHERE ")
+			else:
+				query.append("AND ")
+
+			#Append the parameter
+			query.append(param)
+			
+		#Add ORDER
+		query.append(f"ORDER BY transaction_date")
+
+		#Join everything together, convert list to string
+		query = "".join(query)
+
+		print("==== SQL QUERY =====")
+		print(query)
+		print("====================")
+
+		conn = sqlite3.connect(self.db) #connect to db
+		cursor = conn.cursor() #create a cursor
+		cursor.execute(query) #run query
+		rows = cursor.fetchall() #get results
+		return rows
+
+	def import_transactions(self):
 
 		#prompt for csv file:
 		statement = _prompt_for_csv(self.statements_dir)
@@ -121,9 +320,9 @@ class Worker:
 			"skipped": skipped
 		}
 
-
 	def _insert_transaction(self, conn, row):
 		_hash = self._get_hash(row)
+		_date = self._normalize_date(str(row["Transaction Date"]))
 
 		cursor = conn.cursor()
 
@@ -143,7 +342,7 @@ class Worker:
 					_hash,
 					row["Account Type"],
 					row["Account Number"],
-					row["Transaction Date"],
+					_date,
 					row["Description 1"],
 					row["Description 2"],
 					row["CAD$"],
@@ -154,7 +353,6 @@ class Worker:
 
 		except Exception:
 			return	False
-
 
 	def _get_hash(self, row):
 		#Generate a unique hash for each transaction row
@@ -174,12 +372,13 @@ class Worker:
 
 		return _hash
 
+	def _normalize_date(self, date_str:str):
+		return datetime.datetime.strptime(date_str, "%m/%d/%Y").strftime("%Y-%m-%d")
+
 	# ==== Helper Functions ====
 	def _debug(self):
 		print("==== DEBUG ====")
 		print("Root: ", self.root)
-
-
 
 #Setup
 def _get_root():
@@ -216,7 +415,17 @@ def _prompt_for_csv(init_dir):
 
 	return file_path
 
-
-
 if __name__ == "__main__":
 	worker = Worker()
+	#worker.import_transactions()
+	#worker.add_merchant("Tim Hortons")
+	#worker.delete_merchant(5)
+
+	#merchant_rules
+	#worker.add_merchant()
+	#worker.delete_merchant_rule(3)
+	#worker.edit_merchant_rule()
+
+	#transactions = worker.get_transactions(start_date="2026-06-01", end_date="2026-06-30", text="TIM")
+	#for transaction in transactions:
+	#	print(transaction)
