@@ -135,8 +135,17 @@ class Worker:
 #============ Merchants =======================
 
 # === Merchants (Case Insensitve) ===
-	#TODO: Bullet Proof these functions here:
-	def merchant_exists(self, merchant_id, name : str | None = None) -> tuple[bool, int | None]:
+	#TODO: Make it work with just name
+	def merchant_exists(self, merchant_id : int | None = None, name : str | None = None) -> tuple[bool, int | None]:
+		
+		#Check for Parameter
+		if not merchant_id or name:
+			return False, None, "NO_PARAMETERS"
+
+		#Check Parameter type
+		if not type(merchant_id) == int or type(name) == str:
+			return False, None, "INVALID_PARAMETER"
+		
 		#Connect to Database
 		conn, cursor = _connect(self.db)
 
@@ -160,10 +169,17 @@ class Worker:
 			query += "WHERE " + " AND ".join(conditions)
 		query += " LIMIT 1"
 
+		#print(f"DEBUG | merchant_exists |\nQuery: {query}\nParameters: {parameters}")
+
+		#If their are no parameters, return None
+		if not parameters:
+			return (False, None)
+
 		cursor.execute(query, parameters)
 
 		row = cursor.fetchone()
 		conn.close()
+
 
 		if row:
 			return (True, row[0])
@@ -268,7 +284,7 @@ class Worker:
 		
 		#execute
 		cursor.execute(query, parameters)
-		print("[*] DEBUG: ", query, parameters)
+		#print("[*] DEBUG:\nQuery: ", query, "\nParameters: ", parameters)
 
 		row = cursor.fetchone() #Get result
 		conn.close()

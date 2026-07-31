@@ -39,7 +39,7 @@ def run_tests():
     test_add_merchant_rule_DEFAULT()
     test_add_merchant_rule_EXACT()
     test_add_merchant_rule_DUPLICATE()
-    test_add_merchant_rule_UNKNOWN_ID()
+    test_add_merchant_rule_UNKNOWN_ID() #***
     test_add_merchant_rule_REPEAT_PATTERN()
     test_add_merchant_rule_NULL_PATTERN()
 
@@ -98,10 +98,14 @@ def test_add_merchant_rule_UNKNOWN_ID():
     worker = setup()
 
     exists, idx1, status = worker.add_merchant_rule(9999,"SomePattern")
-    exists, idx2, status = worker.add_merchant_rule(None,"SomeOtherPattern")
-
+    #print("DEBUG: status = ", status )
     assert not exists
     assert idx1 is None
+    assert status == "UNKNOWN_ID"
+
+    exists, idx2, status = worker.add_merchant_rule(None,"SomeOtherPattern")
+    #print("DEBUG: status = ", status )
+    assert not exists
     assert idx2 is None
     assert status == "UNKNOWN_ID"
     
